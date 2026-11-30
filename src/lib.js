@@ -75,6 +75,69 @@ export function lastSets(sessions, exId) {
   return s?.entries.find(e => e.exId === exId).sets
 }
 
+// Adaptive workout, run when a set is ticked done. If it fell short of the target reps:
+// - the sets left on that exercise aim for the reps just managed;
+// - from 2 reps short, each later, not yet started exercise whose main muscle was just worked loses a set (never below 2).
+// shortcut: unticking the set does not undo the cut, fine while the cut is one set and editable.
+export function adaptAfterSet(entries, ei, si, musclesOf) {
+  const e = entries[ei], s = e.sets[si], got = +s.reps || 0
+  const short = e.target - got
+  if (!s.done || !(short > 0)) return entries
+  const worked = musclesOf(e.exId)
+  return entries.map((x, i) => {
+    if (i === ei) return {
+      ...x, adapted: `Next sets aim for ${got} reps, what you just managed.`,
+      sets: x.sets.map((y, j) => j > si && !y.done ? { ...y, reps: Math.min(+y.reps || got, got) } : y),
+    }
+    if (i > ei && short >= 2 && !x.cut && x.sets.length > 2 && !x.sets.some(y => y.done) && musclesOf(x.exId, true).some(m => worked.includes(m)))
+      return { ...x, cut: true, adapted: 'One set less: these muscles are already tired.', sets: x.sets.slice(0, -1) }
+    return x
+  })
+}
+
+// Right elbow hurts when the arm is straight and loaded: those moves are swapped, triceps work is cut
+// (half the sets when triceps lead, one set less when they help).
+export const ELBOW_SWAPS = {
+  'Dips_-_Triceps_Version': 'Triceps_Pushdown_-_Rope_Attachment',
+  'Dips_-_Chest_Version': 'Cable_Crossover',
+  'EZ-Bar_Skullcrusher': 'Triceps_Pushdown_-_Rope_Attachment',
+  'Lying_Triceps_Press': 'Triceps_Pushdown_-_Rope_Attachment',
+  'Cable_Rope_Overhead_Triceps_Extension': 'Triceps_Pushdown_-_Rope_Attachment',
+  'Close-Grip_Barbell_Bench_Press': 'Dumbbell_Bench_Press',
+  'Bench_Press_-_Powerlifting': 'Dumbbell_Bench_Press',
+  'Pushups': 'Butterfly',
+  'Ab_Roller': 'Cable_Crunch',
+  'Plank': 'Crunches',
+  'Hanging_Leg_Raise': 'Flat_Bench_Lying_Leg_Raise',
+}
+export const ELBOW_SKIP_TENDONS = ['hang'] // dead hang loads the straight arm
+
+export function elbowSafe(items, byId) {
+  const out = []
+  for (const it of items) {
+    const exId = ELBOW_SWAPS[it.exId] ?? it.exId, ex = byId.get(exId)
+    if (exId !== it.exId && items.concat(out).some(o => o.exId === exId)) continue // swap already in the session: drop it
+    const sets = ex?.primaryMuscles.includes('triceps') ? Math.ceil(it.sets / 2)
+      : ex?.secondaryMuscles.includes('triceps') ? Math.max(2, it.sets - 1) : it.sets
+    const why = [exId !== it.exId && `Instead of ${byId.get(it.exId)?.name ?? it.exId}`, sets < it.sets && `${it.sets} → ${sets} sets`].filter(Boolean)
+    out.push(why.length ? { ...it, exId, sets, elbow: `Elbow: ${why.join(', ')}. Stop just short of locking the arm.` } : it)
+  }
+  return out
+}
+
+// The usual 4-day split (Mon chest, Tue back, Thu legs, Fri shoulders), about 20 sets each: ~60 min instead of 45.
+// [exercise id, sets, reps]
+export const SPLIT_4 = [
+  ['Chest + triceps', [['Dumbbell_Bench_Press', 4, 8], ['Incline_Dumbbell_Press', 3, 10], ['Cable_Crossover', 3, 12],
+    ['Triceps_Pushdown_-_Rope_Attachment', 3, 12], ['Cable_Rope_Overhead_Triceps_Extension', 3, 12], ['Cable_Crunch', 3, 15]]],
+  ['Back + biceps', [['Wide-Grip_Lat_Pulldown', 4, 10], ['Seated_Cable_Rows', 3, 10], ['One-Arm_Dumbbell_Row', 3, 10],
+    ['Straight-Arm_Pulldown', 3, 12], ['Dumbbell_Bicep_Curl', 3, 10], ['Hammer_Curls', 3, 12], ['Hanging_Leg_Raise', 3, 12]]],
+  ['Legs', [['Barbell_Squat', 4, 8], ['Leg_Extensions', 3, 12], ['Romanian_Deadlift', 3, 10], ['Lying_Leg_Curls', 3, 12],
+    ['Dumbbell_Lunges', 3, 10], ['Standing_Calf_Raises', 4, 12]]],
+  ['Shoulders', [['Dumbbell_Shoulder_Press', 4, 10], ['Side_Lateral_Raise', 4, 12], ['Reverse_Flyes', 3, 12],
+    ['Face_Pull', 3, 15], ['Dumbbell_Shrug', 3, 12], ['Cable_Crunch', 3, 15]]],
+].map(([name, items]) => ({ name, items: items.map(([exId, sets, reps]) => ({ exId, sets, reps })) }))
+
 // Flexibility module: body zones -> dataset muscles. 'full' mixes every zone.
 export const STRETCH_ZONES = {
   hips: ['glutes', 'adductors', 'abductors'],
@@ -133,9 +196,9 @@ export const TENDON_LEVELS = {
 export const TENDON_REST = 20 // seconds
 
 // Player steps for a tendon session: every round goes through all holds, one-sided holds once per side.
-export function tendonSteps(level) {
+export function tendonSteps(level, skip = []) {
   const { hold, rounds } = TENDON_LEVELS[level] ?? TENDON_LEVELS[1]
-  const round = TENDON_HOLDS.flatMap(h => h.sides ? [{ h, side: 'Left side' }, { h, side: 'Right side' }] : [{ h }])
+  const round = TENDON_HOLDS.filter(h => !skip.includes(h.id)).flatMap(h => h.sides ? [{ h, side: 'Left side' }, { h, side: 'Right side' }] : [{ h }])
   return Array.from({ length: rounds }, () => round).flat().map(s => ({ ...s, hold }))
 }
 

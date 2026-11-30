@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { MUSCLE_MAP, bodyData, filterExercises, progression, lastSets, muscleFromSlug, suggest, stretchSession, stretchSteps, STRETCH_ZONES, HOLD, REST, TENDON_HOLDS, TENDON_LEVELS, TENDON_REST, tendonSteps, weekDates, planWeek, dayFill } from './lib.js'
+import { MUSCLE_MAP, bodyData, filterExercises, progression, lastSets, muscleFromSlug, suggest, stretchSession, stretchSteps, STRETCH_ZONES, HOLD, REST, TENDON_HOLDS, TENDON_LEVELS, TENDON_REST, tendonSteps, adaptAfterSet, elbowSafe, ELBOW_SWAPS, SPLIT_4, weekDates, planWeek, dayFill } from './lib.js'
 
 const exercises = JSON.parse(readFileSync(new URL('./data/exercises.json', import.meta.url)))
 
@@ -123,4 +123,61 @@ test('dayFill counts lift, tendons and stretch', () => {
   assert.equal(dayFill({ lift: null, tendons: null, flex: { done: false } }), 0)
   assert.equal(dayFill({ lift: { done: true }, tendons: 'todo', flex: { done: false } }), 1 / 3)
   assert.equal(dayFill({ lift: { done: true }, tendons: 'done', flex: { done: true } }), 1)
+})
+
+const byIdT = new Map(exercises.map(e => [e.id, e]))
+const musclesOfT = (id, primaryOnly) => { const e = byIdT.get(id); return primaryOnly ? e.primaryMuscles : [...e.primaryMuscles, ...e.secondaryMuscles] }
+const entry = (exId, n, reps = 10) => ({ exId, target: reps, sets: Array.from({ length: n }, () => ({ reps, weight: 20, done: false })) })
+const tick = (entries, ei, si, reps) => entries.map((e, i) => i !== ei ? e : { ...e, sets: e.sets.map((s, j) => j === si ? { ...s, reps, done: true } : s) })
+
+test('adaptive workout: a missed set lowers the rest of the exercise and later work on the same muscles', () => {
+  const start = [entry('Dumbbell_Bench_Press', 4), entry('Cable_Crossover', 3), entry('Triceps_Pushdown', 3), entry('Cable_Crunch', 3)]
+  const r = adaptAfterSet(tick(start, 0, 0, 7), 0, 0, musclesOfT)
+  assert.deepEqual(r[0].sets.map(s => s.reps), [7, 7, 7, 7])
+  assert.equal(r[1].sets.length, 2) // chest
+  assert.equal(r[2].sets.length, 2) // triceps helped the press
+  assert.equal(r[3].sets.length, 3) // abs untouched
+  // a second miss does not cut the same exercise twice
+  const again = adaptAfterSet(tick(r, 0, 1, 6), 0, 1, musclesOfT)
+  assert.equal(again[1].sets.length, 2)
+})
+
+test('adaptive workout: hitting the target or missing by one rep changes nothing later', () => {
+  const start = [entry('Dumbbell_Bench_Press', 3), entry('Cable_Crossover', 3)]
+  assert.deepEqual(adaptAfterSet(tick(start, 0, 0, 10), 0, 0, musclesOfT), tick(start, 0, 0, 10))
+  const one = adaptAfterSet(tick(start, 0, 0, 9), 0, 0, musclesOfT)
+  assert.equal(one[1].sets.length, 3)
+  assert.equal(one[0].sets[1].reps, 9)
+  // old drafts without a target are left alone
+  const old = tick([{ ...start[0], target: undefined }], 0, 0, 5)
+  assert.equal(adaptAfterSet(old, 0, 0, musclesOfT), old)
+})
+
+test('elbow mode swaps straight-arm moves and cuts triceps volume', () => {
+  const items = SPLIT_4[0].items
+  const safe = elbowSafe(items, byIdT)
+  const ids = safe.map(i => i.exId)
+  assert.ok(!ids.includes('Cable_Rope_Overhead_Triceps_Extension'))
+  assert.equal(ids.filter(i => i === 'Triceps_Pushdown_-_Rope_Attachment').length, 1) // swap was already there: dropped
+  assert.equal(safe.find(i => i.exId === 'Triceps_Pushdown_-_Rope_Attachment').sets, 2)
+  assert.equal(safe.find(i => i.exId === 'Dumbbell_Bench_Press').sets, 3)
+  assert.equal(safe.find(i => i.exId === 'Cable_Crossover').sets, 3)
+  const sum = l => l.filter(i => byIdT.get(i.exId).primaryMuscles.includes('triceps')).reduce((n, i) => n + i.sets, 0)
+  assert.ok(sum(safe) <= sum(items) / 2)
+  assert.equal(elbowSafe([{ exId: 'Ab_Roller', sets: 3, reps: 12 }], byIdT)[0].exId, 'Cable_Crunch')
+})
+
+test('4-day split and elbow swaps only use real exercises, about 20 sets a day', () => {
+  for (const id of [...Object.keys(ELBOW_SWAPS), ...Object.values(ELBOW_SWAPS)]) assert.ok(byIdT.has(id), id)
+  assert.equal(SPLIT_4.length, 4)
+  for (const p of SPLIT_4) {
+    for (const it of p.items) assert.ok(byIdT.has(it.exId), it.exId)
+    const sets = p.items.reduce((n, i) => n + i.sets, 0)
+    assert.ok(sets >= 19 && sets <= 25, `${p.name}: ${sets}`)
+  }
+})
+
+test('tendon session can skip a hold', () => {
+  assert.ok(!tendonSteps(1, ['hang']).some(s => s.h.id === 'hang'))
+  assert.equal(tendonSteps(1, ['hang']).length, tendonSteps(1).length - 2)
 })

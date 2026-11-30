@@ -2,7 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'rea
 import { flushSync } from 'react-dom'
 import Model from 'react-body-highlighter'
 import exercises from './data/exercises.json'
-import { MUSCLES, IMG_BASE, bodyData, muscleFromSlug, filterExercises, progression, lastSets, suggest, WEIGHT_STEP, stretchSession, stretchSteps, twoSided, HOLD, REST, TENDON_HOLDS, TENDON_LEVELS, TENDON_REST, tendonSteps, planWeek, dayFill } from './lib.js'
+import { MUSCLES, IMG_BASE, bodyData, muscleFromSlug, filterExercises, progression, lastSets, suggest, WEIGHT_STEP, stretchSession, stretchSteps, twoSided, HOLD, REST, TENDON_HOLDS, TENDON_LEVELS, TENDON_REST, tendonSteps, planWeek, dayFill, adaptAfterSet, elbowSafe, SPLIT_4, ELBOW_SKIP_TENDONS } from './lib.js'
 
 const byId = new Map(exercises.map(e => [e.id, e]))
 const EQUIPMENT = [...new Set(exercises.map(e => e.equipment).filter(Boolean))].sort()
@@ -244,6 +244,8 @@ function Chart({ points, unit }) {
 
 function Programs({ programs, setPrograms }) {
   const [name, setName] = useState('')
+  const [elbow, setElbow] = useStored('elbow', false)
+  const hasSplit = programs.some(p => SPLIT_4.some(s => s.name === p.name))
   function create(e) {
     e.preventDefault()
     const id = newId()
@@ -257,6 +259,10 @@ function Programs({ programs, setPrograms }) {
         <input placeholder="New program name" value={name} onChange={e => setName(e.target.value)} aria-label="Program name" />
         <button>Create</button>
       </form>
+      {!hasSplit && <button className="ghost" onClick={() => setPrograms([...programs, ...SPLIT_4.map(s => ({ ...s, id: newId() }))])}>
+        + Add my 4-day split (chest, back, legs, shoulders, ~60 min each)</button>}
+      <label className="row"><input type="checkbox" checked={elbow} onChange={e => setElbow(e.target.checked)} />
+        Protect my right elbow (swaps straight-arm loaded moves, fewer triceps sets)</label>
       {programs.length === 0 && <p className="hint">No program yet. Create one, or add exercises from an exercise page.</p>}
       <ul className="list">
         {programs.map(p => (
@@ -333,16 +339,17 @@ function Workout({ id, programs, sessions, setSessions }) {
   const program = programs.find(p => p.id === id)
   // The draft lives in localStorage so a refresh mid-workout loses nothing.
   const [draft, setDraft] = useStored('draft', null)
+  const [elbow] = useStored('elbow', false)
   const active = draft?.programId === id ? draft : null
 
   useEffect(() => {
     if (!program || active) return
     setDraft({
       programId: id, date: today(),
-      entries: program.items.map(it => {
+      entries: (elbow ? elbowSafe(program.items, byId) : program.items).map(it => {
         const s = suggest(lastSets(sessions, it.exId), it.reps)
         return {
-          exId: it.exId, hint: hint(s, it.reps), up: !!s?.up,
+          exId: it.exId, hint: hint(s, it.reps), up: !!s?.up, target: +(s?.reps ?? it.reps), elbow: it.elbow,
           sets: Array.from({ length: it.sets }, () => ({ reps: s?.reps ?? it.reps, weight: s?.weight || '', done: false })),
         }
       }),
@@ -355,6 +362,14 @@ function Workout({ id, programs, sessions, setSessions }) {
   const setSet = (ei, si, patch) => setDraft({
     ...active, entries: active.entries.map((e, i) => i !== ei ? e : { ...e, sets: e.sets.map((s, j) => j === si ? { ...s, ...patch } : s) }),
   })
+  const musclesOf = (exId, primaryOnly) => {
+    const x = byId.get(exId)
+    return x ? [...x.primaryMuscles, ...(primaryOnly ? [] : x.secondaryMuscles)] : []
+  }
+  const tick = (ei, si, done) => {
+    const entries = active.entries.map((e, i) => i !== ei ? e : { ...e, sets: e.sets.map((s, j) => j === si ? { ...s, done } : s) })
+    setDraft({ ...active, entries: adaptAfterSet(entries, ei, si, musclesOf) })
+  }
   const addSet = ei => setDraft({
     ...active, entries: active.entries.map((e, i) => i !== ei ? e : { ...e, sets: [...e.sets, { ...(e.sets.at(-1) ?? { reps: 10, weight: '' }), done: false }] }),
   })
@@ -384,6 +399,8 @@ function Workout({ id, programs, sessions, setSessions }) {
         <section key={ei} className="exercise-log">
           <h2><a href={`#/exercise/${e.exId}`}>{byId.get(e.exId)?.name}</a></h2>
           {e.hint && <p className={e.up ? 'suggest up' : 'suggest'}>{e.hint}</p>}
+          {e.elbow && <p className="suggest">{e.elbow}</p>}
+          {e.adapted && <p className="suggest">{e.adapted}</p>}
           <table>
             <thead><tr><th>Set</th><th>Reps</th><th>kg</th><th>Done</th></tr></thead>
             <tbody>
@@ -392,7 +409,7 @@ function Workout({ id, programs, sessions, setSessions }) {
                   <td>{si + 1}</td>
                   <td><input type="number" min="0" inputMode="numeric" value={s.reps} onChange={x => setSet(ei, si, { reps: x.target.value })} aria-label="Reps" /></td>
                   <td><input type="number" min="0" step="0.5" inputMode="decimal" value={s.weight} onChange={x => setSet(ei, si, { weight: x.target.value })} aria-label="Weight in kg" /></td>
-                  <td><input type="checkbox" className="tick" checked={s.done} onChange={x => { navigator.vibrate?.(20); setSet(ei, si, { done: x.target.checked }) }} aria-label="Done" /></td>
+                  <td><input type="checkbox" className="tick" checked={s.done} onChange={x => { navigator.vibrate?.(20); tick(ei, si, x.target.checked) }} aria-label="Done" /></td>
                 </tr>
               ))}
             </tbody>
@@ -614,11 +631,13 @@ function FlexSession({ zone, setFlexDays }) {
   )
 }
 
-const tendonMins = level => Math.round(tendonSteps(level).reduce((n, s) => n + s.hold + TENDON_REST, 0) / 60)
+const tendonMins = (level, skip) => Math.round(tendonSteps(level, skip).reduce((n, s) => n + s.hold + TENDON_REST, 0) / 60)
 const daysSince = date => Math.round((new Date(today()) - new Date(date)) / 864e5)
 
 function Tendons({ tendonDays, tests }) {
   const [level, setLevel] = useStored('tendonLevel', 1)
+  const [elbow] = useStored('elbow', false)
+  const skip = elbow ? ELBOW_SKIP_TENDONS : []
   const last = tendonDays.at(-1), since = last && daysSince(last)
   return (
     <div className="tendon narrow">
@@ -631,10 +650,11 @@ function Tendons({ tendonDays, tests }) {
           </button>
         ))}
       </div>
-      <a href="#/tendons/session" className="btn big">Start session, ~{tendonMins(level)} min</a>
+      <a href="#/tendons/session" className="btn big">Start session, ~{tendonMins(level, skip)} min</a>
+      {elbow && <p className="hint">Elbow mode: the dead hang is left out.</p>}
       {last && <p className={since < 1 ? 'warn' : 'hint'}>Last session: {fmtDate(last)}.{since < 1 ? ' Rest at least one day before the next one.' : ''}</p>}
       <ul className="stretch-list">
-        {TENDON_HOLDS.map(h => <li key={h.id}><img {...photo(h.img)} alt="" loading="lazy" /><span><strong>{h.name}</strong><small>{h.tendon}{h.sides ? ', each side' : ''}</small></span></li>)}
+        {TENDON_HOLDS.filter(h => !skip.includes(h.id)).map(h => <li key={h.id}><img {...photo(h.img)} alt="" loading="lazy" /><span><strong>{h.name}</strong><small>{h.tendon}{h.sides ? ', each side' : ''}</small></span></li>)}
       </ul>
       <section className="chart-card">
         <strong>Wall-sit test</strong>
@@ -649,16 +669,18 @@ function Tendons({ tendonDays, tests }) {
 
 function TendonSession({ setTendonDays }) {
   const [level] = useStored('tendonLevel', 1)
+  const [elbow] = useStored('elbow', false)
+  const skip = elbow ? ELBOW_SKIP_TENDONS : []
   const { load } = TENDON_LEVELS[level] ?? TENDON_LEVELS[1]
-  const steps = useMemo(() => tendonSteps(level).map(({ h, side, hold }) =>
-    ({ key: h.id, name: h.name, img: h.img, side, how: [...h.how, load], hold })), [level, load])
+  const steps = useMemo(() => tendonSteps(level, elbow ? ELBOW_SKIP_TENDONS : []).map(({ h, side, hold }) =>
+    ({ key: h.id, name: h.name, img: h.img, side, how: [...h.how, load], hold })), [level, load, elbow])
   const done = useCallback(() => setTendonDays(d => d.at(-1) === today() ? d : [...d, today()]), [setTendonDays])
   return (
     <div className="tendon narrow">
       <Player steps={steps} rest={TENDON_REST} back="#/tendons" backLabel="Back to tendons" holdLabel="Hold hard" onDone={done} intro={<>
         <a href="#/tendons" className="back">← Tendons</a>
         <h1>Tendon session</h1>
-        <p className="hint"><Dots n={level} /> {steps.length} holds, {steps[0].hold}s each, ~{tendonMins(level)} min. {load}</p>
+        <p className="hint"><Dots n={level} /> {steps.length} holds, {steps[0].hold}s each, ~{tendonMins(level, skip)} min. {load}</p>
       </>} />
     </div>
   )
