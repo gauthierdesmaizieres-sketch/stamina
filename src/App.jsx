@@ -260,8 +260,8 @@ function Programs({ programs, setPrograms }) {
         <button>Create</button>
       </form>
       {!hasSplit && <button className="ghost" onClick={() => setPrograms([...programs, ...SPLIT_4.map(s => ({ ...s, id: newId() }))])}>
-        + Add my 4-day split (chest, back, legs, shoulders, ~60 min each)</button>}
-      <label className="row"><input type="checkbox" checked={elbow} onChange={e => setElbow(e.target.checked)} />
+        + Add my 4-day split, ~60 min each</button>}
+      <label className="check" style={{ margin: ".8rem 0" }}><input type="checkbox" checked={elbow} onChange={e => setElbow(e.target.checked)} />
         Protect my right elbow (swaps straight-arm loaded moves, fewer triceps sets)</label>
       {programs.length === 0 && <p className="hint">No program yet. Create one, or add exercises from an exercise page.</p>}
       <ul className="list">
