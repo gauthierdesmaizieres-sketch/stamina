@@ -92,19 +92,21 @@ test('fresh week follows the routine', () => {
   assert.deepEqual(days.map(d => d.lift?.day ?? null), [0, 1, null, 3, 4, null, null])
   assert.deepEqual(days.map(d => d.tendons), [null, null, 'todo', null, 'todo', null, 'todo'])
   assert.deepEqual(days.map(d => !!d.run), [false, false, true, false, false, false, true])
-  assert.deepEqual(days.map(d => d.flex.zone), ['shoulders', 'back', 'full', 'hamstrings', 'neck', 'full', 'full'])
+  assert.deepEqual(days.map(d => d.flex.zone), ['shoulders', 'hamstrings', 'full', 'back', 'neck', 'full', 'full'])
 })
 
-test('a missed lift moves, never legs the day before a run', () => {
-  const days = planWeek(W[1], {})
-  assert.deepEqual(show(days).map(d => d[0]), ['', 'Chest + triceps', '', 'Back + biceps', 'Legs', 'Shoulders + traps', ''])
-  for (const [i, d] of days.entries()) if (d.lift?.legs) assert.ok(!days[i + 1]?.run)
+test('a missed lift moves, never two arm days in a row', () => {
+  for (const w of [1, 2, 3]) {
+    const days = planWeek(W[w], {})
+    for (const [i, d] of days.entries()) if (d.lift?.arms) assert.ok(!days[i + 1]?.lift?.arms, `week from day ${w}`)
+  }
+  assert.deepEqual(show(planWeek(W[0], {})).map(d => d[0]), ['Chest + triceps', 'Legs', '', 'Back + biceps', 'Shoulders + traps', '', ''])
 })
 
 test('lifts done count in order', () => {
   const days = planWeek(W[3], { lifts: [W[0], W[2]] })
   assert.deepEqual(days.map(d => d.lift && [d.lift.name, d.lift.done]),
-    [['Chest + triceps', true], null, ['Back + biceps', true], ['Legs', false], ['Shoulders + traps', false], null, null])
+    [['Chest + triceps', true], null, ['Legs', true], ['Back + biceps', false], ['Shoulders + traps', false], null, null])
 })
 
 test('tendons never two days in a row, across weeks too', () => {

@@ -130,10 +130,10 @@ export function elbowSafe(items, byId) {
 export const SPLIT_4 = [
   ['Chest + triceps', [['Dumbbell_Bench_Press', 4, 8], ['Incline_Dumbbell_Press', 3, 10], ['Cable_Crossover', 3, 12],
     ['Triceps_Pushdown_-_Rope_Attachment', 3, 12], ['Cable_Rope_Overhead_Triceps_Extension', 3, 12], ['Cable_Crunch', 3, 15]]],
-  ['Back + biceps', [['Wide-Grip_Lat_Pulldown', 4, 10], ['Seated_Cable_Rows', 3, 10], ['One-Arm_Dumbbell_Row', 3, 10],
-    ['Straight-Arm_Pulldown', 3, 12], ['Dumbbell_Bicep_Curl', 3, 10], ['Hammer_Curls', 3, 12], ['Hanging_Leg_Raise', 3, 12]]],
   ['Legs', [['Barbell_Squat', 4, 8], ['Leg_Extensions', 3, 12], ['Romanian_Deadlift', 3, 10], ['Lying_Leg_Curls', 3, 12],
     ['Dumbbell_Lunges', 3, 10], ['Standing_Calf_Raises', 4, 12]]],
+  ['Back + biceps', [['Wide-Grip_Lat_Pulldown', 4, 10], ['Seated_Cable_Rows', 3, 10], ['One-Arm_Dumbbell_Row', 3, 10],
+    ['Straight-Arm_Pulldown', 3, 12], ['Dumbbell_Bicep_Curl', 3, 10], ['Hammer_Curls', 3, 12], ['Hanging_Leg_Raise', 3, 12]]],
   ['Shoulders', [['Dumbbell_Shoulder_Press', 4, 10], ['Side_Lateral_Raise', 4, 12], ['Reverse_Flyes', 3, 12],
     ['Face_Pull', 3, 15], ['Dumbbell_Shrug', 3, 12], ['Cable_Crunch', 3, 15]]],
 ].map(([name, items]) => ({ name, items: items.map(([exId, sets, reps]) => ({ exId, sets, reps })) }))
@@ -207,12 +207,13 @@ export function tendonSteps(level, skip = []) {
 // tendons 3×/week never two days in a row, a short stretch every day after training (Thomas 2018: ≥5 days/week).
 export const ROUTINE = {
   lifts: [
-    { name: 'Chest + triceps', day: 0, zone: 'shoulders' },
-    { name: 'Back + biceps', day: 1, zone: 'back' },
-    { name: 'Legs', day: 3, zone: 'hamstrings', legs: true },
+    // Legs sit between the two arm days so the elbow never works two days in a row.
+    { name: 'Chest + triceps', day: 0, zone: 'shoulders', arms: true },
+    { name: 'Legs', day: 1, zone: 'hamstrings', legs: true },
+    { name: 'Back + biceps', day: 3, zone: 'back', arms: true },
     { name: 'Shoulders + traps', day: 4, zone: 'neck' },
   ],
-  runs: { 2: 'Easy run · 30–40 min', 6: 'Long run · 45–60 min' },
+  runs: { 2: 'Cardio · 30 min (bike, rower or elliptical: easy on tired legs)', 6: 'Cardio · 30 min (run, bike, rower or elliptical)' },
   tendonDays: [2, 4, 6],
 }
 
@@ -239,13 +240,16 @@ export function planWeek(today, { lifts = [], tendons = [], flex = [] }) {
   const doneLift = dates.map(d => lifts.includes(d)), doneTendon = dates.map(d => tendons.includes(d))
   const days = dates.map((date, i) => ({ date, past: i < t, run: ROUTINE.runs[i] ?? null, lift: null, tendons: doneTendon[i] ? 'done' : null }))
 
-  // Lifts done this week count in order: the first one is chest, the second back, ...
+  // Lifts done this week count in order: the first one is chest, the second legs, ...
   let n = 0
   days.forEach((d, i) => { if (doneLift[i] && n < ROUTINE.lifts.length) d.lift = { ...ROUTINE.lifts[n++], done: true } })
   const left = ROUTINE.lifts.slice(n)
   const freeLift = dates.map((_, i) => i).filter(i => i >= t && !doneLift[i])
   place(freeLift, left.length,
-    c => c.every((d, j) => !left[j].legs || !ROUTINE.runs[d + 1]),
+    c => {
+      const arms = [...days.filter(d => d.lift?.arms).map(d => dates.indexOf(d.date)), ...c.filter((_, j) => left[j].arms)]
+      return arms.every(d => !arms.includes(d + 1))
+    },
     c => c.reduce((s, d) => s + (ROUTINE.lifts.some(l => l.day === d) ? 0 : ROUTINE.runs[d] ? 1.5 : 1), 0),
   ).forEach((d, j) => { days[d].lift = { ...left[j], done: false } })
 

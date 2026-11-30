@@ -770,7 +770,7 @@ function Week({ sessions, tendonDays, flexDays }) {
             </li>
           ))}
         </ul>
-        <p className="hint">Missed a session? It moves to a free day: never legs the day before a run, tendons never two days in a row.</p>
+        <p className="hint">Missed a session? It moves to a free day: never two arm days in a row, tendons never two days in a row.</p>
       </section>
     </div>
   )
