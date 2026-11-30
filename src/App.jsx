@@ -83,6 +83,14 @@ export default function App() {
   const [tendonTests, setTendonTests] = useStored('tendonTests', [])
   const [flexDays, setFlexDays] = useStored('flexDays', [])
   const [page, id] = useHash()
+  // The 4-day split is added once on first open; deleting it later does not bring it back.
+  const [splitAdded, setSplitAdded] = useStored('splitAdded', false)
+  useEffect(() => {
+    if (splitAdded) return
+    const missing = SPLIT_4.filter(s => !programs.some(p => p.name === s.name))
+    setPrograms([...missing.map(s => ({ ...s, id: newId() })), ...programs])
+    setSplitAdded(true)
+  }, [splitAdded])
   const store = { programs, setPrograms, sessions, setSessions, gym }
 
   let view

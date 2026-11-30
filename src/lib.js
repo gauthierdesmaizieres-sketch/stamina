@@ -134,7 +134,7 @@ export const SPLIT_4 = [
     ['Dumbbell_Lunges', 3, 10], ['Standing_Calf_Raises', 4, 12]]],
   ['Back + biceps', [['Wide-Grip_Lat_Pulldown', 4, 10], ['Seated_Cable_Rows', 3, 10], ['One-Arm_Dumbbell_Row', 3, 10],
     ['Straight-Arm_Pulldown', 3, 12], ['Dumbbell_Bicep_Curl', 3, 10], ['Hammer_Curls', 3, 12], ['Hanging_Leg_Raise', 3, 12]]],
-  ['Shoulders', [['Dumbbell_Shoulder_Press', 4, 10], ['Side_Lateral_Raise', 4, 12], ['Reverse_Flyes', 3, 12],
+  ['Shoulders + traps', [['Dumbbell_Shoulder_Press', 4, 10], ['Side_Lateral_Raise', 4, 12], ['Reverse_Flyes', 3, 12],
     ['Face_Pull', 3, 15], ['Dumbbell_Shrug', 3, 12], ['Cable_Crunch', 3, 15]]],
 ].map(([name, items]) => ({ name, items: items.map(([exId, sets, reps]) => ({ exId, sets, reps })) }))
 
